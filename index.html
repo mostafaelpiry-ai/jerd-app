@@ -162,7 +162,7 @@ a{color:#e60000}
 <div class="scr" id="scr-flagged">
   <div class="card">
     <h2 style="margin-bottom:6px">صفوف محتاجة عينيك 👀</h2>
-    <p class="hint">الأجزاء دي مش مقروءة بشكل مؤكد. مفيش رقم اتخمّن — اكتب الرقم الصح من الورقة (الصورة تحت كل صف بتساعدك).</p>
+    <p class="hint">الأجزاء دي مش مقروءة بشكل مؤكد. الأرقام اللي مكتوبة تحت اقتراحات مش مؤكدة — راجعها من الورقة وصلّحها قبل ما تسجّل (الصورة تحت كل صف بتساعدك).</p>
     <div id="flagList"></div>
     <button class="btn" id="btnFlagApply">✅ سجّل المقروء يدويًا وكمّل</button>
     <button class="btn grey" id="btnFlagSkip">تخطَّ المجهول وكمّل</button>
@@ -715,12 +715,14 @@ async function importPDF(file){
         cropCv.width=cw2; cropCv.height=b-a;
         cropCv.getContext('2d').drawImage(src,Math.round(W*0.04),a,cw2,b-a,0,0,cw2,b-a);
         const crop=cropCv.toDataURL('image/png');
-        const artOk=art&&/^\d{8,10}$/.test(art.text);
-        if(artOk&&qtyOk){ items.push({article:art.text,qty:Math.round(qv)}); }
+        const artRead=art&&/^\d{8,10}$/.test(art.text);
+        const artSure=artRead&&art.conf>=85;
+        const qtyRead=rq.txt.includes('.')&&!isNaN(qv);
+        if(artSure&&qtyOk){ items.push({article:art.text,qty:Math.round(qv)}); }
         else{
-          flagged.push({page:pn,row:rowNo,reason:(!artOk?'article':'')+((!artOk&&!qtyOk)?'+':'')+(!qtyOk?'qty':''),crop:crop,
-            article:artOk?art.text:null, qty:qtyOk?Math.round(qv):null});
-          if(artOk||qtyOk) items.push({article:artOk?art.text:('صف'+pn+'-'+rowNo),qty:qtyOk?Math.round(qv):null,_flagged:true});
+          // never guess: low-confidence reads are only SUGGESTIONS the user confirms against the paper
+          flagged.push({page:pn,row:rowNo,reason:(!artSure?'article':'')+((!artSure&&!qtyOk)?'+':'')+(!qtyOk?'qty':''),crop:crop,
+            article:artRead?art.text:null, qty:qtyRead?Math.round(qv):null});
         }
       }
       pdfProg('صفحة '+pn+': اتقرأت ('+items.length+' صنف لحد دلوقتي)');
