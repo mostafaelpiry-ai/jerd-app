@@ -945,7 +945,7 @@ async function _ocrTablePage(cv0,pn,items,flagged){
     }
     const rq=await _readQtyCell(src,a,b);
     const qv=parseFloat(rq.txt);
-    const qtyOk=rq.txt.includes('.')&&!isNaN(qv)&&rq.conf>=80;
+    const qtyOk=/^\d+\.\d$/.test(rq.txt)&&!isNaN(qv)&&rq.conf>=80;   // form prints exactly one decimal; anything else goes to review
     const cropCv=document.createElement('canvas');
     const cw2=Math.round(W*0.75);
     cropCv.width=cw2; cropCv.height=b-a;
