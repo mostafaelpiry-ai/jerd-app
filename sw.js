@@ -1,4 +1,4 @@
-const CACHE='jerd-v5';
+const CACHE='jerd-v6';
 const PRECACHE=['./','index.html','manifest.webmanifest','icon-192.png','icon-512.png','vendor/pdf.worker.min.js','vendor/tesseract.min.js','vendor/worker.min.js'];
 self.addEventListener('install',e=>{
   e.waitUntil(caches.open(CACHE).then(c=>c.addAll(PRECACHE)).then(()=>self.skipWaiting()));
