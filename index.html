@@ -64,7 +64,7 @@ a{color:#e60000}
     <h1>جرد لوجيستيك</h1>
     <div class="sub" id="hdrTitle"></div>
   </div>
-  <button class="btn small grey" id="btnData" style="display:none">⚙️ البيانات</button>
+  <button class="btn small grey" id="btnData" style="display:none">📂 الجردات</button>
 </header>
 
 <!-- Load screen -->
@@ -75,6 +75,8 @@ a{color:#e60000}
     <p class="hint">الخطوة الأولى: ارفع ملف قايمة الجرد (stock.json) اللي اتبعتلك على واتساب. الملف بيتسجل على موبايلك بس، ومش بيتبعت لأي حتة.</p>
     <input type="file" id="fileList" class="hidden">
     <button class="btn" id="btnPickList">📂 رفع ملف القايمة</button>
+    <button class="btn ghost" id="btnPickPdf" style="margin-top:8px">📄 استيراد قايمة من PDF</button>
+    <button class="btn ghost" id="btnPickCam" style="margin-top:8px">📷 تصوير القايمة بالكاميرا</button>
     <p class="hint" id="loadErr" style="color:#b91c1c"></p>
   </div>
 </div>
@@ -143,8 +145,18 @@ a{color:#e60000}
   <button class="btn grey" id="btnReportBack">رجوع</button>
 </div>
 
-<!-- Data -->
+<!-- Data / counts hub -->
 <div class="scr" id="scr-data">
+  <div class="card">
+    <h2 style="margin-bottom:6px">📂 الجردات</h2>
+    <div id="countsList"></div>
+    <button class="btn" id="btnNewCount" style="margin-top:6px">➕ جرد جديد</button>
+    <div id="newCountSrc" style="display:none;margin-top:8px">
+      <button class="btn ghost" id="btnNcPdf">📄 من ملف PDF</button>
+      <button class="btn ghost" id="btnNcCam" style="margin-top:6px">📷 تصوير بالكاميرا</button>
+      <button class="btn ghost" id="btnNcJson" style="margin-top:6px">📂 ملف JSON</button>
+    </div>
+  </div>
   <div class="card">
     <p class="hint" style="text-align:right">عدّك بيتسجل على موبايلك بس. اعمل نسخة احتياطية من وقت للتاني، خصوصًا قبل ما تمسح بيانات المتصفح.</p>
     <button class="btn" id="btnExport">💾 تصدير نسخة احتياطية (مع العدّ)</button>
@@ -152,8 +164,11 @@ a{color:#e60000}
     <button class="btn ghost" id="btnImport">📥 استيراد نسخة / قايمة جديدة (JSON)</button>
     <input type="file" id="filePdf" class="hidden" accept=".pdf,application/pdf">
     <button class="btn ghost" id="btnPdf">📄 استيراد قايمة من PDF</button>
+    <input type="file" id="fileCam" class="hidden" accept="image/*" capture="environment">
+    <button class="btn ghost" id="btnCam">📷 تصوير صفحات القايمة بالكاميرا</button>
+    <p class="hint" style="margin-top:6px">للتصوير: نور كويس، الورقة مفرودة ومظبوطة، والموبايل ثابت وموازي للورقة فوقيها على طول. صوّر صفحة صفحة بالترتيب.</p>
     <div id="pdfProg" style="display:none;font-size:13px;color:#444;margin-top:8px"></div>
-    <button class="btn grey" id="btnNewRound">🔄 جرد جديد (مسح العدّ والاحتفاظ بالقايمة)</button>
+    <button class="btn grey" id="btnNewRound">🧹 مسح عدّ الجرد الحالي (القايمة تفضل زي ما هي)</button>
   </div>
   <button class="btn grey" id="btnDataBack">رجوع</button>
 </div>
@@ -203,9 +218,57 @@ let currentId=null;
 let scanner=null, scanning=false;
 let lastScanText='';
 
-/* ---------- storage ---------- */
-function save(){ try{ localStorage.setItem(LS_KEY, JSON.stringify(state)); }catch(e){} }
-function load(){ try{ const s=localStorage.getItem(LS_KEY); return s?JSON.parse(s):null; }catch(e){ return null; } }
+/* ---------- storage (multi-count, migrates old single-count data) ---------- */
+let wrap=null;           // {v:2, current:cid, counts:{cid:{id,title,createdAt,items}}}
+function save(){
+  try{
+    if(wrap&&state){ wrap.counts[wrap.current].items=state.items; wrap.counts[wrap.current].title=state.title; localStorage.setItem(LS_KEY, JSON.stringify(wrap)); }
+    else if(state){ localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+  }catch(e){}
+}
+function load(){
+  try{
+    const s=localStorage.getItem(LS_KEY); if(!s) return null;
+    let w=JSON.parse(s);
+    if(w&&Array.isArray(w.items)){
+      // migrate: old single-count shape -> wrapper, counts preserved
+      const cid='c'+Date.now();
+      w={v:2,current:cid,counts:{}}; 
+      const old=JSON.parse(s);
+      w.counts[cid]={id:cid,title:old.title||'جرد سابق',createdAt:Date.now(),items:old.items||[]};
+      wrap=w; localStorage.setItem(LS_KEY,JSON.stringify(w));
+      return w.counts[cid];
+    }
+    if(w&&w.v===2&&w.counts&&w.current&&w.counts[w.current]){ wrap=w; return w.counts[w.current]; }
+    return null;
+  }catch(e){ return null; }
+}
+function allCounts(){ return wrap?Object.values(wrap.counts).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)):[]; }
+function switchCount(cid){
+  if(!wrap||!wrap.counts[cid]) return;
+  wrap.counts[wrap.current].items=state?state.items:[];
+  wrap.current=cid;
+  state=wrap.counts[cid];
+  localStorage.setItem(LS_KEY,JSON.stringify(wrap));
+}
+function newCount(items,title){
+  const cid='c'+Date.now();
+  if(!wrap) wrap={v:2,current:cid,counts:{}};
+  if(state&&wrap.counts[wrap.current]) wrap.counts[wrap.current].items=state.items;
+  wrap.counts[cid]={id:cid,title:title,createdAt:Date.now(),items:items};
+  wrap.current=cid;
+  state=wrap.counts[cid];
+  localStorage.setItem(LS_KEY,JSON.stringify(wrap));
+  return state;
+}
+function deleteCount(cid){
+  if(!wrap||!wrap.counts[cid]) return;
+  delete wrap.counts[cid];
+  const left=Object.keys(wrap.counts);
+  if(!left.length){ localStorage.removeItem(LS_KEY); wrap=null; state=null; return; }
+  if(wrap.current===cid){ wrap.current=left[0]; state=wrap.counts[wrap.current]; }
+  localStorage.setItem(LS_KEY,JSON.stringify(wrap));
+}
 
 /* ---------- helpers ---------- */
 function toast(msg){ const t=$('toast'); t.textContent=msg; t.style.display='block'; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display='none',2600); }
@@ -421,8 +484,12 @@ function importFile(file,then){
     const txt=String(r.result||'');
     if(txt.slice(0,5)==='%PDF-'){ importPDF(file); return; }
     try{
-      state=normalize(JSON.parse(txt)); save(); $('hdrTitle').textContent=state.title; then&&then();
-      toast('اتحمّلت القايمة: '+state.items.length+' صنف'); goHome();
+      const data=normalize(JSON.parse(txt));
+      if(_importAsNew||wrap){ newCount(data.items,data.title); }
+      else { state=data; save(); }
+      _importAsNew=false;
+      $('hdrTitle').textContent=state.title; then&&then();
+      toast('اتحمّلت القايمة: '+state.items.length+' صنف'); renderCounts(); goHome();
     }catch(e){
       importErr('الملف ده مش ملف جرد صح. المطلوب ملف JSON (بيتبعتلك على واتساب باسم stock.json). لو نفس الملف ورفض، ابعته لإنستينكت يظبطهولك.');
     }
@@ -444,7 +511,7 @@ $('btnScanBack').onclick=()=>goHome();
 $('btnItemBack').onclick=()=>goHome();
 $('btnReportBack').onclick=()=>goHome();
 $('btnReport').onclick=()=>goReport();
-$('btnData').onclick=()=>{ stopScan(); show('scr-data'); };
+$('btnData').onclick=()=>{ stopScan(); renderCounts(); show('scr-data'); };
 $('btnDataBack').onclick=()=>goHome();
 $('search').oninput=e=>renderList(e.target.value.trim());
 $('inCount').oninput=e=>{ $('previewNum').textContent=e.target.value||'\u00a0'; };
@@ -509,8 +576,8 @@ $('filePdf').onchange=e=>{ if(e.target.files[0]) importPDF(e.target.files[0]); e
 $('fileImport').onchange=e=>{ if(e.target.files[0]) importFile(e.target.files[0]); e.target.value=''; };
 $('btnNewRound').onclick=()=>{
   const b=$('btnNewRound');
-  if(b.dataset.arm){ state.items.forEach(it=>it.entries=[]); save(); b.dataset.arm=''; b.textContent='🔄 جرد جديد (مسح العدّ والاحتفاظ بالقايمة)'; toast('اتمسح العدّ، القايمة زي ما هي'); goHome(); }
-  else{ b.dataset.arm='1'; b.textContent='⚠️ متأكد؟ ده هيمسح كل العدّ — اضغط تاني للتأكيد'; setTimeout(()=>{b.dataset.arm='';b.textContent='🔄 جرد جديد (مسح العدّ والاحتفاظ بالقايمة)';},3500); }
+  if(b.dataset.arm){ state.items.forEach(it=>it.entries=[]); save(); b.dataset.arm=''; b.textContent='🧹 مسح عدّ الجرد الحالي (القايمة تفضل زي ما هي)'; toast('اتمسح العدّ، القايمة زي ما هي'); goHome(); }
+  else{ b.dataset.arm='1'; b.textContent='⚠️ متأكد؟ ده هيمسح كل العدّ — اضغط تاني للتأكيد'; setTimeout(()=>{b.dataset.arm='';b.textContent='🧹 مسح عدّ الجرد الحالي (القايمة تفضل زي ما هي)';},3500); }
 };
 
 
@@ -612,6 +679,126 @@ async function _readArticleCell(src,a,b){
   return {txt:(r.data.text||'').trim().replace(/[^0-9]/g,''),conf:Math.round(r.data.confidence)};
 }
 
+
+async function _ocrTablePage(cv0,pn,items,flagged){
+  // normalize width ~4200px (phone photos and pdf renders land on the tuned geometry)
+  let cv=cv0;
+  if(cv.width<3400||cv.width>4400){
+    const k=Math.min(3,4200/cv.width);
+    const c9=document.createElement('canvas'); c9.width=Math.round(cv.width*k); c9.height=Math.round(cv.height*k);
+    const x9=c9.getContext('2d'); x9.fillStyle='#fff'; x9.fillRect(0,0,c9.width,c9.height);
+    x9.drawImage(cv,0,0,c9.width,c9.height); cv=c9;
+  }
+
+  const d0=cv.getContext('2d').getImageData(0,0,cv.width,cv.height);
+  const ang=_estimateSkew(d0.data,cv.width,cv.height);
+  let src=cv;
+  if(ang!==0){
+    const c2=document.createElement('canvas'); c2.width=cv.width; c2.height=cv.height;
+    const x2=c2.getContext('2d'); x2.fillStyle='#fff'; x2.fillRect(0,0,c2.width,c2.height);
+    x2.translate(c2.width/2,c2.height/2); x2.rotate(-ang*Math.PI/180); x2.translate(-c2.width/2,-c2.height/2);
+    x2.drawImage(cv,0,0);
+    src=c2;
+  }
+  const W=src.width,H=src.height;
+  const dd=src.getContext('2d').getImageData(0,0,W,H).data;
+  const dark=(x,y)=>dd[(y*W+x)*4]<165;
+  const rowDark=y=>{let n=0;for(let x=0;x<W;x++)if(dark(x,y))n++;return n/W;};
+  // adaptive line threshold: pick the fraction giving the most plausibly-sized row bands
+  let bands=[];
+  {
+    let bestScore=-1;
+    for(const frac of [0.4,0.3,0.25,0.2]){
+      const hl=[]; let yy=0;
+      while(yy<H){ if(rowDark(yy)>frac){ let y2=yy; while(y2<H&&rowDark(y2)>frac)y2++; hl.push([yy,y2]); yy=y2; } else yy++; }
+      const bb=[];
+      for(let i=0;i<hl.length-1;i++){const b1=hl[i][1],b2=hl[i+1][0]; if(b2-b1>30) bb.push([b1+6,b2-6]);}
+      const score=bb.filter(b=>b[1]-b[0]>=50&&b[1]-b[0]<=180).length;
+      if(score>bestScore){ bestScore=score; bands=bb; }
+    }
+  }
+  // split merged rows (missing line) by median pitch so no row is silently lost
+  if(bands.length>=3){
+    const hs=bands.map(b=>b[1]-b[0]).sort((a,b)=>a-b);
+    const pitch=hs[Math.floor(hs.length/2)];
+    const split=[];
+    for(const b of bands){
+      const h=b[1]-b[0];
+      if(pitch>40&&h>1.7*pitch){
+        const n=Math.round(h/pitch);
+        for(let k=0;k<n;k++) split.push([Math.round(b[0]+h*k/n)+4, Math.round(b[0]+h*(k+1)/n)-4]);
+      } else split.push(b);
+    }
+    bands=split;
+  }
+  if(bands.length<3){ flagged.push({page:pn,row:'الكل',reason:'layout',crop:null,article:null,qty:null}); return; }
+  const anchors=await _articleAnchors(src);
+  // assign anchors to bands
+  const bandArt=new Array(bands.length).fill(null);
+  for(const an of anchors){
+    let bi=-1,bd=1e9;
+    for(let i=0;i<bands.length;i++){const bc=(bands[i][0]+bands[i][1])/2;const d=Math.abs(bc-an.yc); if(d<bd){bd=d;bi=i;}}
+    if(bi>=0&&bd<60) bandArt[bi]=an;
+  }
+  // data bands = from first to last band with article
+  let f=-1,l=-1;
+  for(let i=0;i<bands.length;i++){ if(bandArt[i]){ if(f<0)f=i; l=i; } }
+  if(f<0){ flagged.push({page:pn,row:'الكل',reason:'layout',crop:null,article:null,qty:null}); return; }
+  // safety net: never silently drop rows outside the anchored span - flag bands that look like data rows
+  const _qtyComps=(a,b)=>{
+    const c=_cleanCell(src,0.60,0.78,a,b);
+    const cs=_comps(c.cw,c.ch,c.gd);
+    return cs.filter(cp=>cp.h>=18&&cp.w>=4).length;
+  };
+  const _flagOutside=(i)=>{
+    const a=bands[i][0],b=bands[i][1];
+    const n=_qtyComps(a,b);
+    if(n>=1&&n<=5){
+      const cropCv=document.createElement('canvas');
+      const cw2=Math.round(W*0.75);
+      cropCv.width=cw2; cropCv.height=b-a;
+      cropCv.getContext('2d').drawImage(src,Math.round(W*0.04),a,cw2,b-a,0,0,cw2,b-a);
+      flagged.push({page:pn,row:'؟',reason:'article+qty',crop:cropCv.toDataURL('image/png'),article:null,qty:null});
+    }
+  };
+  for(let i=0;i<f;i++) _flagOutside(i);
+  for(let i=l+1;i<bands.length;i++) _flagOutside(i);
+  let rowNo=0;
+  for(let i=f;i<=l;i++){
+    rowNo++;
+    const a=bands[i][0],b=bands[i][1];
+    let art=bandArt[i];
+    if(!art){
+      const ra=await _readArticleCell(src,a,b);
+      if(ra.txt&&/^\d{8,10}$/.test(ra.txt)&&ra.conf>=50) art={text:ra.txt,conf:ra.conf};
+    }
+    const rq=await _readQtyCell(src,a,b);
+    const qv=parseFloat(rq.txt);
+    const qtyOk=rq.txt.includes('.')&&!isNaN(qv)&&rq.conf>=80;
+    const cropCv=document.createElement('canvas');
+    const cw2=Math.round(W*0.75);
+    cropCv.width=cw2; cropCv.height=b-a;
+    cropCv.getContext('2d').drawImage(src,Math.round(W*0.04),a,cw2,b-a,0,0,cw2,b-a);
+    const crop=cropCv.toDataURL('image/png');
+    const artRead=art&&/^\d{8,10}$/.test(art.text);
+    const artSure=artRead&&art.conf>=85;
+    const qtyRead=rq.txt.includes('.')&&!isNaN(qv);
+    if(artSure&&qtyOk){ items.push({article:art.text,qty:Math.round(qv)}); }
+    else{
+      // never guess: low-confidence reads are only SUGGESTIONS the user confirms against the paper
+      flagged.push({page:pn,row:rowNo,reason:(!artSure?'article':'')+((!artSure&&!qtyOk)?'+':'')+(!qtyOk?'qty':''),crop:crop,
+        article:artRead?art.text:null, qty:qtyRead?Math.round(qv):null});
+    }
+  }
+
+}
+async function _ensureOcr(){
+  if(!_tessWorker){
+    pdfProg('بنزّل محرك القراءة (أول مرة بس)...');
+    await loadScript(TESS_SRC);
+    _tessWorker=await Tesseract.createWorker('eng');
+  }
+}
 async function importPDF(file){
   try{
     pdfProg('بيجهّز قارئ الـPDF...');
@@ -619,11 +806,7 @@ async function importPDF(file){
       if(!window.pdfjsLib&&typeof pdfjsLib==='undefined') throw new Error('nopdf');
     }
     pdfjsLib.GlobalWorkerOptions.workerSrc=PDF_WORKER_SRC;
-    if(!_tessWorker){
-      pdfProg('بنزّل محرك القراءة (أول مرة بس)...');
-      await loadScript(TESS_SRC);
-      _tessWorker=await Tesseract.createWorker('eng');
-    }
+    await _ensureOcr();
     const buf=await file.arrayBuffer();
     const pdf=await pdfjsLib.getDocument({data:buf}).promise;
     const items=[], flagged=[];
@@ -665,67 +848,10 @@ async function importPDF(file){
         }
         continue;
       }
-      // OCR path (scans/photos)
-      const d0=cx.getImageData(0,0,cv.width,cv.height);
-      const ang=_estimateSkew(d0.data,cv.width,cv.height);
-      let src=cv;
-      if(ang!==0){
-        const c2=document.createElement('canvas'); c2.width=cv.width; c2.height=cv.height;
-        const x2=c2.getContext('2d'); x2.fillStyle='#fff'; x2.fillRect(0,0,c2.width,c2.height);
-        x2.translate(c2.width/2,c2.height/2); x2.rotate(-ang*Math.PI/180); x2.translate(-c2.width/2,-c2.height/2);
-        x2.drawImage(cv,0,0);
-        src=c2;
+      {
+        await _ocrTablePage(cv,pn,items,flagged);
+        pdfProg('صفحة '+pn+': اتقرأت ('+items.length+' صنف لحد دلوقتي)');
       }
-      const W=src.width,H=src.height;
-      const dd=src.getContext('2d').getImageData(0,0,W,H).data;
-      const dark=(x,y)=>dd[(y*W+x)*4]<165;
-      const rowDark=y=>{let n=0;for(let x=0;x<W;x++)if(dark(x,y))n++;return n/W;};
-      let hlines=[]; let yy=0;
-      while(yy<H){ if(rowDark(yy)>0.4){ let y2=yy; while(y2<H&&rowDark(y2)>0.4)y2++; hlines.push([yy,y2]); yy=y2; } else yy++; }
-      if(hlines.length<8){ hlines=[]; yy=0; while(yy<H){ if(rowDark(yy)>0.3){ let y2=yy; while(y2<H&&rowDark(y2)>0.3)y2++; hlines.push([yy,y2]); yy=y2; } else yy++; } }
-      const bands=[];
-      for(let i=0;i<hlines.length-1;i++){const b1=hlines[i][1],b2=hlines[i+1][0]; if(b2-b1>30) bands.push([b1+6,b2-6]);}
-      if(bands.length<3){ flagged.push({page:pn,row:'الكل',reason:'layout',crop:null,article:null,qty:null}); continue; }
-      const anchors=await _articleAnchors(src);
-      // assign anchors to bands
-      const bandArt=new Array(bands.length).fill(null);
-      for(const an of anchors){
-        let bi=-1,bd=1e9;
-        for(let i=0;i<bands.length;i++){const bc=(bands[i][0]+bands[i][1])/2;const d=Math.abs(bc-an.yc); if(d<bd){bd=d;bi=i;}}
-        if(bi>=0&&bd<60) bandArt[bi]=an;
-      }
-      // data bands = from first to last band with article
-      let f=-1,l=-1;
-      for(let i=0;i<bands.length;i++){ if(bandArt[i]){ if(f<0)f=i; l=i; } }
-      if(f<0){ flagged.push({page:pn,row:'الكل',reason:'layout',crop:null,article:null,qty:null}); continue; }
-      let rowNo=0;
-      for(let i=f;i<=l;i++){
-        rowNo++;
-        const a=bands[i][0],b=bands[i][1];
-        let art=bandArt[i];
-        if(!art){
-          const ra=await _readArticleCell(src,a,b);
-          if(ra.txt&&/^\d{8,10}$/.test(ra.txt)&&ra.conf>=50) art={text:ra.txt,conf:ra.conf};
-        }
-        const rq=await _readQtyCell(src,a,b);
-        const qv=parseFloat(rq.txt);
-        const qtyOk=rq.txt.includes('.')&&!isNaN(qv)&&rq.conf>=80;
-        const cropCv=document.createElement('canvas');
-        const cw2=Math.round(W*0.75);
-        cropCv.width=cw2; cropCv.height=b-a;
-        cropCv.getContext('2d').drawImage(src,Math.round(W*0.04),a,cw2,b-a,0,0,cw2,b-a);
-        const crop=cropCv.toDataURL('image/png');
-        const artRead=art&&/^\d{8,10}$/.test(art.text);
-        const artSure=artRead&&art.conf>=85;
-        const qtyRead=rq.txt.includes('.')&&!isNaN(qv);
-        if(artSure&&qtyOk){ items.push({article:art.text,qty:Math.round(qv)}); }
-        else{
-          // never guess: low-confidence reads are only SUGGESTIONS the user confirms against the paper
-          flagged.push({page:pn,row:rowNo,reason:(!artSure?'article':'')+((!artSure&&!qtyOk)?'+':'')+(!qtyOk?'qty':''),crop:crop,
-            article:artRead?art.text:null, qty:qtyRead?Math.round(qv):null});
-        }
-      }
-      pdfProg('صفحة '+pn+': اتقرأت ('+items.length+' صنف لحد دلوقتي)');
     }
     if(!items.length&&!flagged.length){ pdfProg(''); importErr('مش قادر ألاقي جدول الجرد في الملف ده. اتأكد إنه نفس فورم الطباعة بتاع المحل.'); return; }
     // remove placeholder flagged entries from items; keep only clean
@@ -773,9 +899,13 @@ function _applyPdfItems(){
     if(a&&q!==''&&!isNaN(+q)){ items.push({article:a,qty:Math.round(+q)}); added++; }
   });
   if(!items.length){ toast('مفيش ولا صنف اتقرأ'); show('scr-data'); return; }
-  state=normalize({items:items.map(it=>({id:it.article,name:it.article,qty:it.qty}))});
-  state.title='جرد لوجيستيك — مستورد من PDF';
-  save(); $('hdrTitle').textContent=state.title;
+  const data=normalize({items:items.map(it=>({id:it.article,name:it.article,qty:it.qty}))});
+  const dt=new Date();
+  data.title='جرد '+dt.toLocaleDateString('ar-EG',{day:'numeric',month:'long'});
+  if(_importAsNew||wrap){ newCount(data.items,data.title); } else { state=data; save(); }
+  _importAsNew=false;
+  $('hdrTitle').textContent=state.title;
+  renderCounts();
   pdfProg('');
   toast('اتسجلت القايمة: '+items.length+' صنف'+(p.flagged.length-added>0?' ('+(p.flagged.length-added)+' صف اتخطى)':''));
   _pdfPending=null;
@@ -783,6 +913,74 @@ function _applyPdfItems(){
 }
 $('btnFlagApply').onclick=()=>_applyPdfItems();
 $('btnFlagSkip').onclick=()=>{ if(_pdfPending){ _pdfPending.flagged=[]; _applyPdfItems(); } };
+
+
+/* ---------- counts hub ---------- */
+let _importAsNew=false;
+function renderCounts(){
+  const el=$('countsList'); if(!el) return;
+  el.innerHTML='';
+  const cs=allCounts();
+  if(!cs.length){ el.innerHTML='<p class="hint">مفيش جرد محفوظ لسه.</p>'; return; }
+  cs.forEach(c=>{
+    const total=c.items.length, done=c.items.filter(it=>it.entries&&it.entries.length).length;
+    const d=document.createElement('div');
+    d.style.cssText='display:flex;align-items:center;gap:6px;border:1px solid #e5e7eb;border-radius:10px;padding:8px;margin:6px 0';
+    const cur=wrap&&wrap.current===c.id;
+    d.innerHTML='<div style="flex:1;text-align:right"><div style="font-weight:600;font-size:14px">'+(cur?'✅ ':'')+(c.title||'جرد')+'</div><div class="hint">'+done+'/'+total+' صنف</div></div>';
+    const bOpen=document.createElement('button'); bOpen.className='btn small'; bOpen.textContent='فتح';
+    bOpen.onclick=()=>{ switchCount(c.id); $('hdrTitle').textContent=state.title||''; goHome(); toast('فتحنا: '+(c.title||'جرد')); };
+    const bDel=document.createElement('button'); bDel.className='btn small grey'; bDel.textContent='🗑';
+    bDel.onclick=()=>{
+      if(bDel.dataset.arm){ deleteCount(c.id); renderCounts(); if(!state){ show('scr-load'); } else { $('hdrTitle').textContent=state.title||''; goHome(); } toast('اتمسح الجرد'); }
+      else{ bDel.dataset.arm='1'; bDel.textContent='متأكد؟'; setTimeout(()=>{bDel.dataset.arm='';bDel.textContent='🗑';},3000); }
+    };
+    if(!cur) d.appendChild(bOpen);
+    d.appendChild(bDel);
+    el.appendChild(d);
+  });
+}
+$('btnNewCount').onclick=()=>{ const d=$('newCountSrc'); d.style.display=d.style.display==='none'?'block':'none'; };
+$('btnNcPdf').onclick=()=>{ _importAsNew=true; $('filePdf').click(); $('newCountSrc').style.display='none'; };
+$('btnNcJson').onclick=()=>{ _importAsNew=true; $('fileImport').click(); $('newCountSrc').style.display='none'; };
+$('btnNcCam').onclick=()=>{ _importAsNew=true; $('newCountSrc').style.display='none'; toast('صوّر في نور كويس، الورقة مفرودة، والموبايل مستقيم فوق الورقة'); $('fileCam').click(); };
+
+/* ---------- camera capture import ---------- */
+let _camShots=[];
+$('btnCam').onclick=()=>{ toast('صوّر في نور كويس، الورقة مفرودة، والموبايل مستقيم فوق الورقة'); $('fileCam').click(); };
+$('btnPickCam').onclick=()=>$('btnCam').click();
+$('btnPickPdf').onclick=()=>$('filePdf').click();
+$('fileCam').onchange=async e=>{
+  const f=e.target.files[0]; e.target.value='';
+  if(!f) return;
+  _camShots.push(f);
+  const more=window.confirm('اتصورت صفحة '+_camShots.length+'. عندك صفحة تانية تصورها؟\n\nموافق = صفحة تانية | إلغاء = خلاص اقرأ');
+  if(more){ $('fileCam').click(); return; }
+  const shots=_camShots; _camShots=[];
+  await importPhotos(shots);
+};
+async function importPhotos(files){
+  try{
+    await _ensureOcr();
+    const items=[], flagged=[];
+    for(let i=0;i<files.length;i++){
+      pdfProg('بنقرا صفحة '+(i+1)+' من '+files.length+'...');
+      const bmp=await createImageBitmap(files[i],{imageOrientation:'from-image'});
+      const cv=document.createElement('canvas'); cv.width=bmp.width; cv.height=bmp.height;
+      const cx=cv.getContext('2d'); cx.fillStyle='#fff'; cx.fillRect(0,0,cv.width,cv.height);
+      cx.drawImage(bmp,0,0); bmp.close&&bmp.close();
+      await _ocrTablePage(cv,'ت'+ (i+1),items,flagged);
+    }
+    if(!items.length&&!flagged.length){ pdfProg(''); importErr('مش قادر ألاقي جدول الجرد في الصور دي. جرب تاني في نور أحسن ومن فوق الورقة على طول.'); return; }
+    _pdfPending={clean:items,flagged:flagged};
+    pdfProg('');
+    _showFlagged();
+  }catch(e){
+    pdfProg('');
+    console.error('importPhotos',e&&e.message,e&&e.stack);
+    importErr('قراءة الصور مش شغالة دلوقتي. جرب تاني على نت كويس، أو ارفع الـPDF.');
+  }
+}
 
 /* ---------- boot ---------- */
 const APP_NAME='جرد لوجيستيك';
