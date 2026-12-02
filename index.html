@@ -68,7 +68,7 @@ a{color:#e60000}
     <div style="font-size:52px">📦</div>
     <h2 style="margin:10px 0">أهلاً بيك</h2>
     <p class="hint">الخطوة الأولى: ارفع ملف قايمة الجرد (stock.json) اللي اتبعتلك على واتساب. الملف بيتسجل على موبايلك بس، ومش بيتبعت لأي حتة.</p>
-    <input type="file" id="fileList" accept=".json,application/json" class="hidden">
+    <input type="file" id="fileList" class="hidden">
     <button class="btn" id="btnPickList">📂 رفع ملف القايمة</button>
     <p class="hint" id="loadErr" style="color:#b91c1c"></p>
   </div>
@@ -143,7 +143,7 @@ a{color:#e60000}
   <div class="card">
     <p class="hint" style="text-align:right">عدّك بيتسجل على موبايلك بس. اعمل نسخة احتياطية من وقت للتاني، خصوصًا قبل ما تمسح بيانات المتصفح.</p>
     <button class="btn" id="btnExport">💾 تصدير نسخة احتياطية (مع العدّ)</button>
-    <input type="file" id="fileImport" accept=".json,application/json" class="hidden">
+    <input type="file" id="fileImport" class="hidden">
     <button class="btn ghost" id="btnImport">📥 استيراد نسخة / قايمة جديدة</button>
     <button class="btn grey" id="btnNewRound">🔄 جرد جديد (مسح العدّ والاحتفاظ بالقايمة)</button>
   </div>
@@ -330,19 +330,46 @@ function goReport(){ $('reportText').value=buildReport(); show('scr-report'); }
 
 /* ---------- data import/export ---------- */
 function normalize(data){
-  if(!data||!Array.isArray(data.items)||!data.items.length) throw 'bad';
-  data.title=data.title||'جرد';
-  data.items.forEach(it=>{
-    it.id=String(it.id); it.name=it.name||it.id; it.desc=it.desc||'';
-    it.qty=(it.qty===0||it.qty)?+it.qty:null;
-    it.entries=Array.isArray(it.entries)?it.entries.map(e=>({q:+e.q||0,note:e.note||'',ts:e.ts||''})):[];
+  if(Array.isArray(data)) data={items:data};
+  if(!data||typeof data!=='object') throw 'bad';
+  const arr=data.items||data.list||data.stock;
+  if(!Array.isArray(arr)||!arr.length) throw 'bad';
+  data.items=arr.map(it=>{
+    if(!it||typeof it!=='object') throw 'bad';
+    const id=(it.id!=null&&it.id!=='')?it.id:(it.article||it.code||it.sku||it.barcode);
+    if(id==null||id==='') throw 'bad';
+    const q=(it.qty!=null)?it.qty:(it.expected!=null?it.expected:(it.stock!=null?it.stock:(it.total!=null?it.total:it.quantity)));
+    return {
+      id:String(id),
+      name:it.name||it.arName||it.title||String(id),
+      desc:it.desc||'',
+      qty:(q===0||q)?+q:null,
+      entries:Array.isArray(it.entries)?it.entries.map(e=>({q:+e.q||0,note:e.note||'',ts:e.ts||''})):[]
+    };
   });
+  data.title=data.title||'جرد';
   return data;
 }
+function importErr(msg){
+  const el=$('loadErr'); if(el) el.textContent=msg;
+  toast(msg);
+}
 function importFile(file,then){
+  const fname=(file.name||'').toLowerCase();
+  const pdfMsg='ده ملف PDF مش JSON. ابعت الـPDF لإنستينكت على واتساب وهو يجهزلك ملف الجرد (stock.json) ترفعه هنا.';
+  if(file.type==='application/pdf'||/\.pdf$/.test(fname)){ importErr(pdfMsg); return; }
   const r=new FileReader();
-  r.onload=()=>{ try{ state=normalize(JSON.parse(r.result)); save(); $('hdrTitle').textContent=state.title; then&&then(); toast('اتحمّلت القايمة: '+state.items.length+' صنف'); goHome(); }
-    catch(e){ $('loadErr').textContent='الملف ده مش مظبوط، جرب ملف تاني'; toast('الملف مش مظبوط'); } };
+  r.onload=()=>{
+    const txt=String(r.result||'');
+    if(txt.slice(0,5)==='%PDF-'){ importErr(pdfMsg); return; }
+    try{
+      state=normalize(JSON.parse(txt)); save(); $('hdrTitle').textContent=state.title; then&&then();
+      toast('اتحمّلت القايمة: '+state.items.length+' صنف'); goHome();
+    }catch(e){
+      importErr('الملف ده مش ملف جرد صح. المطلوب ملف JSON (بيتبعتلك على واتساب باسم stock.json). لو نفس الملف ورفض، ابعته لإنستينكت يظبطهولك.');
+    }
+  };
+  r.onerror=()=>importErr('مش قادر أقرا الملف، جرب تاني.');
   r.readAsText(file);
 }
 function download(name,text){
